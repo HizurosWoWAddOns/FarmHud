@@ -1,7 +1,10 @@
 
 local addon,ns = ...;
 local L = ns.L;
-local timeTicker
+local floor = math.floor;
+local timeTicker;
+local lastText, lastServerH, lastServerM, lastLocalMinute, lastLocalStr;
+local lastShowServer, lastShowLocal;
 local module = {
 	dbDefaults={
 		time_show=true,
@@ -21,27 +24,62 @@ local module = {
 }
 
 local function TimeUpdate_TickerFunc()
-	local timeStr = {};
-	if FarmHudDB.time_server then
-		local h,m = GetGameTime();
-		tinsert(timeStr,string.format("%d:%02d",h,m)); -- realm time
+	local showServer = FarmHudDB.time_server;
+	local showLocal = FarmHudDB.time_local;
+	local h, m;
+	if showServer then
+		h, m = GetGameTime();
 	end
-	if FarmHudDB.time_local then
-		tinsert(timeStr,date("%H:%M")); -- local time
-		if #timeStr==2 then
-			timeStr[1] = "R: "..timeStr[1];
-			timeStr[2] = "L: "..timeStr[2];
+	local now, localMinute;
+	if showLocal then
+		now = time();
+		localMinute = floor(now / 60);
+	end
+	if showServer == lastShowServer and showLocal == lastShowLocal
+		and h == lastServerH and m == lastServerM
+		and localMinute == lastLocalMinute
+	then
+		return;
+	end
+
+	lastShowServer = showServer;
+	lastShowLocal = showLocal;
+	lastServerH = h;
+	lastServerM = m;
+	if showLocal then
+		if localMinute ~= lastLocalMinute then
+			lastLocalMinute = localMinute;
+			lastLocalStr = date("%H:%M", now);
 		end
+	else
+		lastLocalMinute = nil;
+		lastLocalStr = nil;
 	end
-	FarmHud.TextFrame.time:SetText(table.concat(timeStr," / "));
+
+	local text;
+	if showServer and showLocal then
+		text = string.format("R: %d:%02d / L: %s", h, m, lastLocalStr);
+	elseif showServer then
+		text = string.format("%d:%02d", h, m);
+	elseif showLocal then
+		text = lastLocalStr;
+	else
+		text = "";
+	end
+
+	if text ~= lastText then
+		lastText = text;
+		FarmHud.TextFrame.time:SetText(text);
+	end
 end
 
 function module.OnShow()
 	if not FarmHudDB.time_show then
 		return
 	end
+	TimeUpdate_TickerFunc();
 	if timeTicker==nil then
-		timeTicker = C_Timer.NewTicker(1/24,TimeUpdate_TickerFunc);
+		timeTicker = C_Timer.NewTicker(1,TimeUpdate_TickerFunc);
 	end
 	FarmHud.TextFrame.time:SetTextColor(unpack(FarmHudDB.time_color));
 	FarmHud.TextFrame.time:SetTextScale(FarmHudDB.time_textscale)
@@ -72,7 +110,14 @@ end
 
 local function updateOpts(key)
 	if key=="time_show" then
-		FarmHud.TextFrame.time:SetShown(FarmHudDB.time_show and FarmHud:IsShown())
+		if FarmHud:IsShown() then
+			module[FarmHudDB.time_show and "OnShow" or "OnHide"]();
+		else
+			FarmHud.TextFrame.time:Hide();
+		end
+	end
+	if (key=="time_server" or key=="time_local") and FarmHudDB.time_show and FarmHud:IsShown() then
+		TimeUpdate_TickerFunc();
 	end
 	if key=="time_radius" then
 		module.OnSetScales()

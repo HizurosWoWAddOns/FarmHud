@@ -1,6 +1,7 @@
 
 local addon,ns = ...;
 local L = ns.L;
+local cos, sin, floor, pi = math.cos, math.sin, math.floor, math.pi;
 
 if ns.IsForever() then
 	return
@@ -71,14 +72,13 @@ end
 local function GetRadiusAndSteps(self)
 	-- radius is higher than screen size because the RangeCircles frame is scaled down to 25% to get a smoother line.
 	local diameter = FarmHudRangeCircles:GetHeight();
-	local zoom = Minimap:GetZoom();
 	local radius = diameter/2*self.info.scale;
 
 	-- calculate the number of lines to create the circle
 	local Steps = floor(360/2*self.info.scale)
 	local s = 48;
 	Steps = (Steps<32 and 32) or (Steps<s and s) or floor(Steps/s)*s;
-	local step = math.pi * 2 / Steps;
+	local step = pi * 2 / Steps;
 
 	return radius, Steps, step;
 end
@@ -88,11 +88,6 @@ local function CircleUpdateDraw(self,force)
 	if not self.linePool then
 		self.linePool={};
 		self.linePoolUnused={};
-	end
-
-	-- flag all lines as dirty; used later to hide unused lines
-	for i=1, #self.linePool do
-		self.linePool[i].dirty=true;
 	end
 
 	if self.info.lineScale==nil then
@@ -105,20 +100,30 @@ local function CircleUpdateDraw(self,force)
 	local updateLine,updateThickness,updateColor = force or false,force or false,force or false;
 	if self.linePool[1] then
 		local line = self.linePool[1];
-		if line.info.scale~=self.info.scale or line.info.steps~=Steps or line.info.lineScale~=self.info.lineScale then
+		if line.info.radius~=radius or line.info.scale~=self.info.scale or line.info.steps~=Steps or line.info.lineScale~=self.info.lineScale then
 			updateLine = true;
 		end
 		if line.info.thickness~=self.info.thickness then
 			updateThickness = true;
 		end
-		local c1, c2,hex=line.info.color,self.info.color,"%02x";
-		if hex:format(c1[1]*255,c1[2]*255,c1[3]*255)~=hex:format(c2[1]*255,c2[2]*255,c2[3]*255) then
+		local c = self.info.color;
+		if line.info.r~=c[1] or line.info.g~=c[2] or line.info.b~=c[3] or line.info.a~=c[4] then
 			updateColor = true;
 		end
 	else
-		updateLine,updateColor = true,true;
+		updateLine,updateThickness,updateColor = true,true,true;
 	end
 
+	if not updateLine and not updateThickness and not updateColor and #self.linePool==Steps then
+		return;
+	end
+
+	-- flag all lines as dirty; used later to hide unused lines
+	for i=1, #self.linePool do
+		self.linePool[i].dirty=true;
+	end
+
+	local c = self.info.color;
 	for i=0, Steps-1 do
 		local lineIndex = i+1;
 		local angle = i*step;
@@ -141,9 +146,10 @@ local function CircleUpdateDraw(self,force)
 		end
 		-- update circle line position
 		if updateLine or forceUpdate then
-			circleLine:SetStartPoint("CENTER", self, radius*math.cos(angle-half_step), radius*math.sin(angle-half_step));
-			circleLine:SetEndPoint(  "CENTER", self, radius*math.cos(angle+half_step), radius*math.sin(angle+half_step));
+			circleLine:SetStartPoint("CENTER", self, radius*cos(angle-half_step), radius*sin(angle-half_step));
+			circleLine:SetEndPoint(  "CENTER", self, radius*cos(angle+half_step), radius*sin(angle+half_step));
 			circleLine:Show();
+			circleLine.info.radius = radius;
 			circleLine.info.steps = Steps;
 			circleLine.info.scale = self.info.scale;
 			circleLine.info.lineScale = self.info.lineScale;
@@ -156,8 +162,8 @@ local function CircleUpdateDraw(self,force)
 		end
 		-- update color of circle
 		if updateColor or forceUpdate then
-			circleLine:SetColorTexture(unpack(self.info.color))
-			circleLine.info.color = self.info.color;
+			circleLine:SetColorTexture(c[1],c[2],c[3],c[4]);
+			circleLine.info.r, circleLine.info.g, circleLine.info.b, circleLine.info.a = c[1], c[2], c[3], c[4];
 		end
 		circleLine.dirty=nil;
 	end
@@ -213,9 +219,9 @@ end
 local function UpdateCircle(parent,circleType,index,force)
 	local label,scale,show,color,circle,thick,lineScale,onMinimap,_
 	if circleType=="default" then
-		local currentContinent = ns.GetContinentID() or 0;
 		label,show,color,_,thick,lineScale,onMinimap = unpack(FarmHudDB.defaultCircles[index]);
 		if index==1 then
+			local currentContinent = ns.GetContinentID() or 0;
 			scale = gcScale[1];
 			--[[if gcScaleByMapID[currentMap] then -- pre df
 				scale = gcScaleByMapID[currentMap];
@@ -244,21 +250,25 @@ local function UpdateCircle(parent,circleType,index,force)
 		end
 		circle = parent.CirclesCustom[index];
 	end
-	if parent.curentParent=="Minimap" and lineScale==1 then
+	local cParent = parent.currentParent
+	if cParent=="Minimap" and lineScale==1 then
 		lineScale=2; -- too small on minimap
 	end
-	circle.info = {}
-	circle.info.type = circleType
-	circle.info.index = index
-	circle.info.label = label
-	circle.info.scale = scale
-	circle.info.lineScale = lineScale;
-	circle.info.color = color
-	circle.info.thickness = thick or 1;
-	circle.info.onMinimap = onMinimap;
+	local info = circle.info;
+	if not info then
+		info = {};
+		circle.info = info;
+	end
+	info.type = circleType;
+	info.index = index;
+	info.label = label;
+	info.scale = scale;
+	info.lineScale = lineScale;
+	info.color = color;
+	info.thickness = thick or 1;
+	info.onMinimap = onMinimap;
 
 	circle:UpdateDraw(force);
-	local cParent = parent.currentParent
 	circle:SetShown((cParent=="Minimap" and onMinimap) or (cParent=="FarmHud" and show));
 	circle.dirty = nil
 end
@@ -312,7 +322,7 @@ local function func(info)
 		FarmHudDB.defaultCircles[circleIndex][3] = CopyTable(module.dbDefaults[circleIndex][3])
 	end
 	updateOptions();
-	FarmHudRangeCircles:Update(true);
+	FarmHudRangeCircles:Update();
 end
 
 local options = {
@@ -495,7 +505,7 @@ function options.rangeCircles.args.add_circle.func(info)
 	tmp[1] = (SELF_HIGHLIGHT_MODE_CIRCLE or L["Circle"]).." "..n;
 	tinsert(FarmHudDB.rangeCircles,tmp)
 	updateOptions();
-	FarmHudRangeCircles:Update(true);
+	FarmHudRangeCircles:Update();
 end
 
 function module.AddOptions()
@@ -511,12 +521,13 @@ function module.events.PLAYER_LOGIN()
 	end
 	if not FarmHudDB.defaultCircles[1] then
 		FarmHudDB.defaultCircles[1] = CopyTable(module.dbDefaults[1]) -- gather
-	elseif not FarmHudDB.defaultCircles[2] then
+	end
+	if not FarmHudDB.defaultCircles[2] then
 		FarmHudDB.defaultCircles[2] = CopyTable(module.dbDefaults[2]) -- heal
 	end
 	updateOptions()
 	hooksecurefunc(FarmHud,"SetScales",function()
-		FarmHudRangeCircles:Update(true)
+		FarmHudRangeCircles:Update()
 	end)
 	FarmHudRangeCircles:Update();
 end
@@ -545,20 +556,19 @@ function module.events.MINIMAP_UPDATE_ZOOM()
 	--updateZoomRadius()
 end
 
-function FarmHudRangeCircles_Update(self,...)
+function FarmHudRangeCircles_Update(self,force)
 	self.currentParent=FarmHud:IsShown() and "FarmHud" or "Minimap";
-	if self:GetParent()~=_G[self.currentParent] then
-		self:SetParent(_G[self.currentParent])
+	local parentFrame = _G[self.currentParent];
+	if self:GetParent()~=parentFrame then
+		self:SetParent(parentFrame)
 		self:ClearAllPoints();
 		self:SetPoint("CENTER")
 	end
 
-	local s = min(_G[self.currentParent]:GetSize());
-	self:SetSize(s,s);
-
-	local force = false;
-	if self.lastSize ~= Minimap:GetWidth() then
-		force = true;
+	local s = min(parentFrame:GetSize());
+	if self.lastSize ~= s then
+		self:SetSize(s,s);
+		self.lastSize = s;
 	end
 	for i=1, #self.CirclesCustom do
 		self.CirclesCustom[i].dirty=true

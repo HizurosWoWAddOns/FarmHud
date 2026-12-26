@@ -1,7 +1,9 @@
 
 local addon,ns = ...;
 local L = ns.L;
+local sin, cos = math.sin, math.cos;
 local cardinalTicker;
+local lastBearing, lastScaledRadius;
 
 local points,cp = {"N","NE","E","SE","S","SW","W","NW"},{}
 local PARENS_TEMPLATE = PARENS_TEMPLATE
@@ -27,16 +29,21 @@ local module = {
 }
 
 local function CardinalPointsUpdate_TickerFunc()
-	local bearing, scaledRadius = GetPlayerFacing()
+	local bearing = GetPlayerFacing()
 
 	if not bearing then
 		-- zones without access on player facing. mostly in dungeons and raids.
 		return
 	end
 
-	if FarmHudDB.cardinalpoints_gathercircle_bind and FarmHudRangeCircles and FarmHudRangeCircles.CirclesDefault and FarmHudRangeCircles.CirclesDefault[1] then
-		local lp,radius,_ = FarmHudRangeCircles.CirclesDefault[1].linePool,nil,nil; -- gather circle
-		_,_,radius = lp[#lp-1]:GetEndPoint()
+	local scaledRadius;
+	local lp = FarmHudDB.cardinalpoints_gathercircle_bind
+		and FarmHudRangeCircles
+		and FarmHudRangeCircles.CirclesDefault
+		and FarmHudRangeCircles.CirclesDefault[1]
+		and FarmHudRangeCircles.CirclesDefault[1].linePool;
+	if lp and lp[#lp-1] then
+		local _,_,radius = lp[#lp-1]:GetEndPoint(); -- gather circle
 		local distance = FarmHudDB.cardinalpoints_gathercircle_distance;
 		if FarmHudDB.cardinalpoints_gathercircle_pos=="inside" then
 			distance = -distance;
@@ -46,10 +53,17 @@ local function CardinalPointsUpdate_TickerFunc()
 		scaledRadius = FarmHud:GetHeight() * 0.5 * FarmHudDB.cardinalpoints_radius;
 	end
 
-	for _, point in ipairs(cp.points) do
-		point:ClearAllPoints();
-		point:SetPoint("CENTER", FarmHud, "CENTER", math.sin(point.rot+bearing)*scaledRadius, math.cos(point.rot+bearing)*scaledRadius);
-		point:SetTextScale(FarmHudDB["cardinalpoints_textscale"..(point.NWSE and 1 or 2)])
+	if bearing == lastBearing and scaledRadius == lastScaledRadius then
+		return;
+	end
+	lastBearing = bearing;
+	lastScaledRadius = scaledRadius;
+
+	local sinB = sin(bearing) * scaledRadius;
+	local cosB = cos(bearing) * scaledRadius;
+	for i=1, #cp.points do
+		local point = cp.points[i];
+		point:SetPoint("CENTER", FarmHud, "CENTER", point.sinRot*cosB + point.cosRot*sinB, point.cosRot*cosB - point.sinRot*sinB);
 	end
 end
 
@@ -57,10 +71,16 @@ function module.OnShow()
 	if not FarmHudDB.cardinalpoints_show then
 		return
 	end
-	for _, point in ipairs(cp.points) do
-		local c = FarmHudDB["cardinalpoints_color"..(point.NWSE and 1 or 2)]
+	local c1, c2 = FarmHudDB.cardinalpoints_color1, FarmHudDB.cardinalpoints_color2;
+	local s1, s2 = FarmHudDB.cardinalpoints_textscale1, FarmHudDB.cardinalpoints_textscale2;
+	for i=1, #cp.points do
+		local point = cp.points[i];
+		local c = point.NWSE and c1 or c2;
 		point:SetTextColor(c[1],c[2],c[3],c[4]);
+		point:SetTextScale(point.NWSE and s1 or s2);
 	end
+	lastBearing, lastScaledRadius = nil, nil;
+	CardinalPointsUpdate_TickerFunc();
 	if not cardinalTicker then
 		cardinalTicker = C_Timer.NewTicker(1/24, CardinalPointsUpdate_TickerFunc);
 	end
@@ -72,10 +92,15 @@ function module.OnHide()
 		cardinalTicker:Cancel();
 		cardinalTicker = nil;
 	end
+	lastBearing, lastScaledRadius = nil, nil;
 	cp:Hide()
 end
 
--- function module.OnSetScales(enabled) end
+function module.OnSetScales()
+	if FarmHud:IsShown() and FarmHudDB.cardinalpoints_show then
+		CardinalPointsUpdate_TickerFunc();
+	end
+end
 
 function module.OnLoad()
 	-- create cardinal points
@@ -90,6 +115,8 @@ function module.OnLoad()
 		point.key = pointLetter
 		point.NWSE = strlen(pointLetter)==1
 		point.rot = (math.pi / 4 * (i-1))
+		point.sinRot = sin(point.rot)
+		point.cosRot = cos(point.rot)
 		point:SetText(L[pointLetter])
 		point:Show()
 		tinsert(cp.points,point)
@@ -139,9 +166,11 @@ local function updateOpts(key)
 			end
 		end
 	end
-	if tostring(key):match("cardinalpoints_textscale%d") then
-		for _, point in ipairs(cp.points)do
-			point:SetTextScale(FarmHudDB["cardinalpoints_textscale"..(point.NWSE and 1 or 2)])
+	if key=="cardinalpoints_textscale1" or key=="cardinalpoints_textscale2" then
+		local s1, s2 = FarmHudDB.cardinalpoints_textscale1, FarmHudDB.cardinalpoints_textscale2;
+		for i=1, #cp.points do
+			local point = cp.points[i];
+			point:SetTextScale(point.NWSE and s1 or s2);
 		end
 	end
 end
