@@ -1,6 +1,8 @@
 local addon,ns = ...;
 local L = ns.L;
-local coordsTicker
+local floor = math.floor;
+local coordsTicker;
+local cachedMapID, lastX, lastY;
 local module = {
 	dbDefaults={
 		coords_show=true,
@@ -17,8 +19,17 @@ local module = {
 	AddOptions = nil,
 }
 
+local function updateMapID()
+	cachedMapID = C_Map.GetBestMapForUnit("player");
+end
+
 local function CoordsUpdate_TickerFunc()
-	local x,y,uiMapID = 0,0,C_Map.GetBestMapForUnit("player");
+	local x,y = 0,0;
+	local uiMapID = cachedMapID;
+	if not uiMapID then
+		uiMapID = C_Map.GetBestMapForUnit("player");
+		cachedMapID = uiMapID;
+	end
 	if uiMapID then
 		local obj = C_Map.GetPlayerMapPosition(uiMapID,"player");
 		if obj and obj.GetXY then
@@ -26,8 +37,14 @@ local function CoordsUpdate_TickerFunc()
 		end
 	end
 	if x and x~=0 and y~=0 then
-		FarmHud.TextFrame.coords:SetFormattedText("%.2f, %.2f",x*100,y*100);
-	else
+		x, y = x*100, y*100;
+		local rx, ry = floor(x*100 + 0.5), floor(y*100 + 0.5);
+		if rx ~= lastX or ry ~= lastY then
+			lastX, lastY = rx, ry;
+			FarmHud.TextFrame.coords:SetFormattedText("%.2f, %.2f",x,y);
+		end
+	elseif lastX ~= false then
+		lastX, lastY = false, false;
 		FarmHud.TextFrame.coords:SetText("−.−−, −.−−");
 	end
 end
@@ -36,8 +53,10 @@ function module.OnShow()
 	if not FarmHudDB.coords_show then
 		return
 	end
+	updateMapID();
+	CoordsUpdate_TickerFunc();
 	if coordsTicker==nil then
-		coordsTicker = C_Timer.NewTicker(1/24,CoordsUpdate_TickerFunc);
+		coordsTicker = C_Timer.NewTicker(0.1,CoordsUpdate_TickerFunc);
 	end
 	FarmHud.TextFrame.coords:SetTextColor(unpack(FarmHudDB.coords_color));
 	FarmHud.TextFrame.coords:SetTextScale(FarmHudDB.coords_textscale)
@@ -62,13 +81,21 @@ function module.OnLoad()
 	FarmHud.TextFrame.coords:Hide()
 end
 
--- function module.events.ADDON_LOADED() end
-
--- function module.events.PLAYER_LOGIN() end
+module.events.PLAYER_ENTERING_WORLD = updateMapID;
+module.events.ZONE_CHANGED = updateMapID;
+module.events.ZONE_CHANGED_INDOORS = updateMapID;
+module.events.ZONE_CHANGED_NEW_AREA = updateMapID;
+if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid("NEW_WMO_CHUNK") then
+	module.events.NEW_WMO_CHUNK = updateMapID;
+end
 
 local function updateOpts(key)
 	if key=="coords_show" then
-		FarmHud.TextFrame.coords:SetShown(FarmHudDB.coords_show)
+		if FarmHud:IsShown() then
+			module[FarmHudDB.coords_show and "OnShow" or "OnHide"]();
+		else
+			FarmHud.TextFrame.coords:Hide();
+		end
 	end
 	if (key=="coords_radius") then
 		module.OnSetScales(nil)
